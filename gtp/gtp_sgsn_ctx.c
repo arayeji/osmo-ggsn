@@ -100,7 +100,12 @@ static void sgsn_ctx_wait_local_resp(struct osmo_fsm_inst *fi, uint32_t event, v
 		sgsn_ctx_fsm_state_chg(fi, SGSN_CTX_REQ_ST_WAIT_REMOTE_ACK);
 		break;
 	case SGSN_CTX_REQ_E_TX_RESP_FAIL:
-		sgsn_ctx_fsm_state_chg(fi, SGSN_CTX_REQ_ST_WAIT_REMOTE_RESP);
+		/* Unsuccessful Context Response: no Context Ack is expected, and
+		 * WAIT_REMOTE_RESP is not a valid next state from WAIT_LOCAL_RESP
+		 * (that transition was illegal and left the FSM stuck while the
+		 * caller aborted sending the response → MME retransmit storms).
+		 */
+		osmo_fsm_inst_term(fi, OSMO_FSM_TERM_ERROR, NULL);
 		break;
 	default:
 		OSMO_ASSERT(0);
@@ -172,6 +177,21 @@ int sgsn_ctx_timer_cb(struct osmo_fsm_inst *fi)
 	return 1;
 }
 
+static void sgsn_ctx_cleanup(struct osmo_fsm_inst *fi, enum osmo_fsm_term_cause cause)
+{
+	struct sgsn_ctx_req *req = fi->priv;
+
+	(void)cause;
+	if (!req)
+		return;
+
+	llist_del(&req->list);
+	req->fi = NULL;
+	fi->priv = NULL;
+	/* fi is allocated under gsn, not req, so free req here safely. */
+	talloc_free(req);
+}
+
 static struct osmo_fsm_state sgsn_ctx_req_states[] = {
 	[SGSN_CTX_REQ_ST_START] = {
 		.in_event_mask =
@@ -228,6 +248,7 @@ struct osmo_fsm sgsn_ctx_req_fsm = {
 	.event_names = sgsn_ctx_event_names,
 	.log_subsys = DLGTP,
 	.timer_cb = sgsn_ctx_timer_cb,
+	.cleanup = sgsn_ctx_cleanup,
 };
 
 static __attribute__((constructor)) void sgsn_ctx_register(void)
@@ -274,7 +295,8 @@ static struct sgsn_ctx_req *_sgsn_ctx_req_alloc(struct gsn_t *gsn)
 	if (!req)
 		return NULL;
 
-	req->fi = osmo_fsm_inst_alloc(&sgsn_ctx_req_fsm, req, req, LOGL_INFO, NULL);
+	/* Parent fi under gsn so cleanup can talloc_free(req) safely. */
+	req->fi = osmo_fsm_inst_alloc(&sgsn_ctx_req_fsm, gsn, req, LOGL_INFO, NULL);
 	if (!req->fi)
 		goto out;
 
@@ -283,7 +305,6 @@ static struct sgsn_ctx_req *_sgsn_ctx_req_alloc(struct gsn_t *gsn)
 	return req;
 
 out:
-	osmo_fsm_inst_free(req->fi);
 	talloc_free(req);
 	return NULL;
 }
@@ -321,7 +342,12 @@ static void sgsn_ctx_free(struct sgsn_ctx_req *req)
 	if (!req)
 		return;
 
-	osmo_fsm_inst_free(req->fi);
+	if (req->fi) {
+		/* cleanup frees req */
+		osmo_fsm_inst_term(req->fi, OSMO_FSM_TERM_REQUEST, NULL);
+		return;
+	}
+
 	llist_del(&req->list);
 	talloc_free(req);
 }
