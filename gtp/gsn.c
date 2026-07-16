@@ -309,9 +309,12 @@ static int queue_timer_retrans(struct gsn_t *gsn)
 		}
 	}
 
-	/* Also clean up reply timeouts */
+	/* Also clean up reply timeouts. Use <= like the request queue: with
+	 * second-granularity timeouts, timeout==now otherwise leaves the entry
+	 * behind while queue_timer_retranstimeout() schedules tv_sec=0, busy-
+	 * spinning the process in osmo_select_main()/poll(timeout=0). */
 	while ((!queue_getfirst(gsn->queue_resp, &qmsg)) &&
-	       (qmsg->timeout < now)) {
+	       (qmsg->timeout <= now)) {
 		LOGP(DLGTP, LOGL_DEBUG, "Retransmit resp queue seq %"
 		     PRIu16 " expired, removing from queue\n", qmsg->seq);
 		queue_freemsg(gsn->queue_resp, qmsg);
@@ -360,8 +363,16 @@ void gtp_queue_timer_start(struct gsn_t *gsn)
 	/* Retrieve next retransmission as timeval */
 	queue_timer_retranstimeout(gsn, &next);
 
-	/* re-schedule the timer */
-	osmo_timer_schedule(&gsn->queue_timer, next.tv_sec, next.tv_usec/1000);
+	/* Never arm a zero-duration timer: that turns osmo_select into a busy
+	 * poll loop (poll(..., timeout=0) forever). If due now, wake in 1ms so
+	 * queue_timer_retrans() can drain expired entries and recalculate. */
+	if (next.tv_sec == 0 && next.tv_usec == 0) {
+		osmo_timer_schedule(&gsn->queue_timer, 0, 1000);
+		return;
+	}
+
+	/* tv_usec is always 0 here; third arg is microseconds. */
+	osmo_timer_schedule(&gsn->queue_timer, next.tv_sec, next.tv_usec);
 }
 
 /* timer callback for libgtp retransmission and ping */
