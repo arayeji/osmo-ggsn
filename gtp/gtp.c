@@ -511,12 +511,31 @@ static int gtp_resp(struct gsn_t *gsn, union gtp_packet *packet, int len, struct
 		return -1;
 	}
 
-	/* Use new queue structure */
+	/* Keep a copy for duplicate-request detection (T3 hold). Under high
+	 * SGSN Context Request load the fixed QUEUE_SIZE (PDP_MAX*2) fills
+	 * before T3 hold expires — evict the oldest entry so we still cache
+	 * recent responses instead of failing and spamming ERROR logs.
+	 * The response itself was already sent above. */
 	if (queue_newmsg(gsn->queue_resp, &qmsg, peer, seq)) {
+		struct qmsg_t *oldest;
+
 		rate_ctr_inc2(gsn->ctrg, GSN_CTR_ERR_QUEUEFULL);
-		LOGP(DLGTP, LOGL_ERROR, "Retransmit resp queue is full (seq=%" PRIu16 ")\n",
-		     seq);
-	} else {
+		if (!queue_getfirst(gsn->queue_resp, &oldest)) {
+			LOGP(DLGTP, LOGL_NOTICE,
+			     "Retransmit resp queue full; dropping oldest seq=%" PRIu16
+			     " to store seq=%" PRIu16 "\n",
+			     oldest->seq, seq);
+			queue_freemsg(gsn->queue_resp, oldest);
+		}
+		if (queue_newmsg(gsn->queue_resp, &qmsg, peer, seq)) {
+			LOGP(DLGTP, LOGL_ERROR,
+			     "Retransmit resp queue still full after eviction (seq=%" PRIu16 ")\n",
+			     seq);
+			return 0;
+		}
+	}
+
+	{
 		unsigned int t3_hold_resp;
 		LOGP(DLGTP, LOGL_DEBUG, "Registering seq=%" PRIu16
 		     " in retransmit resp queue\n", seq);
