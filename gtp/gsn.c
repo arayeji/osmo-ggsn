@@ -269,6 +269,12 @@ int gtp_set_cb_sgsn_context_ack_ind(struct gsn_t *gsn,
 	return 0;
 }
 
+int gtp_set_cb_packet_trace(struct gsn_t *gsn, gtp_packet_trace_cb_t cb)
+{
+	gsn->cb_packet_trace = cb;
+	return 0;
+}
+
 static int queue_timer_retrans(struct gsn_t *gsn)
 {
 	/* Retransmit any outstanding packets */

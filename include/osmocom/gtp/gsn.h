@@ -20,6 +20,10 @@
 #include <osmocom/gsm/gsm23003.h>
 #include <osmocom/gsm/gsm48.h>
 
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
 #include "gtpie.h"
 #include "pdp.h"
 
@@ -116,6 +120,8 @@ struct gsn_t {
 	int (*cb_sgsn_context_request_ind)(struct gsn_t *gsn, const struct sockaddr_in *peer, uint32_t local_ref, union gtpie_member * const *ie, unsigned int ie_size);
 	int (*cb_sgsn_context_response_ind)(struct gsn_t *gsn, const struct sockaddr_in *peer, uint32_t local_ref, union gtpie_member * const *ie, unsigned int ie_size);
 	int (*cb_sgsn_context_ack_ind)(struct gsn_t *gsn, const struct sockaddr_in *peer, uint32_t local_ref, union gtpie_member * const *ie, unsigned int ie_size);
+	void (*cb_packet_trace)(struct gsn_t *gsn, void *cbp, bool tx,
+				const uint8_t *data, size_t len, uint8_t version);
 
 	/* Counters */
 	struct rate_ctr_group *ctrg;
@@ -170,6 +176,11 @@ extern int gtp_set_cb_sgsn_context_response_ind(struct gsn_t *gsn,
 
 extern int gtp_set_cb_sgsn_context_ack_ind(struct gsn_t *gsn,
 	int (*cb)(struct gsn_t *gsn, const struct sockaddr_in *peer, uint32_t local_ref, union gtpie_member * const *ie, unsigned int ie_size));
+
+typedef void (*gtp_packet_trace_cb_t)(struct gsn_t *gsn, void *cbp, bool tx,
+				      const uint8_t *data, size_t len,
+				      uint8_t version);
+extern int gtp_set_cb_packet_trace(struct gsn_t *gsn, gtp_packet_trace_cb_t cb);
 
 extern int gtp_set_cb_conf(struct gsn_t *gsn,
 			   int (*cb)(int type, int cause, struct pdp_t *pdp,

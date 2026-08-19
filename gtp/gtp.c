@@ -331,6 +331,13 @@ static uint32_t get_tei(void *pack)
  *   a predefined timeout.
  *************************************************************/
 
+static void gtp_call_packet_trace(struct gsn_t *gsn, void *cbp, bool tx,
+				  const void *data, size_t len, uint8_t version)
+{
+	if (gsn->cb_packet_trace && data && len)
+		gsn->cb_packet_trace(gsn, cbp, tx, data, len, version);
+}
+
 static int gtp_req_transmit(struct gsn_t *gsn, uint8_t version, const struct in_addr *inetaddr,
 			  union gtp_packet *packet, int len,
 			  struct pdp_t *pdp, void *cbp)
@@ -367,6 +374,8 @@ static int gtp_req_transmit(struct gsn_t *gsn, uint8_t version, const struct in_
 		     (unsigned long)&packet, len, inet_ntoa(addr.sin_addr), strerror(errno));
 		return -1;
 	}
+
+	gtp_call_packet_trace(gsn, cbp, true, packet, len, version);
 
 	/* Use new queue structure */
 	if (queue_newmsg(gsn->queue_req, &qmsg, &addr, gsn->seq_next)) {
@@ -511,6 +520,8 @@ static int gtp_resp(struct gsn_t *gsn, union gtp_packet *packet, int len, struct
 		return -1;
 	}
 
+	gtp_call_packet_trace(gsn, NULL, true, packet, len, ver);
+
 	/* Keep a copy for duplicate-request detection (T3 hold). Under high
 	 * SGSN Context Request load the fixed QUEUE_SIZE (PDP_MAX*2) fills
 	 * before T3 hold expires — evict the oldest entry so we still cache
@@ -643,6 +654,7 @@ static int gtp_notification(struct gsn_t *gsn, uint8_t version,
 			(unsigned long)&packet, len, strerror(errno));
 		return -1;
 	}
+	gtp_call_packet_trace(gsn, NULL, true, packet, len, ver);
 	return 0;
 }
 
@@ -3588,6 +3600,8 @@ int gtp_decaps1c(struct gsn_t *gsn)
 				    get_value_string(gtp_type_names, pheader->type));
 			continue;	/* Silently discard 29.60: 11.1.4 */
 		}
+
+		gtp_call_packet_trace(gsn, NULL, false, buffer, status, version);
 
 		switch (pheader->type) {
 		case GTP_ECHO_REQ:
